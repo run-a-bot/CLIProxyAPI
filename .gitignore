@@ -34,6 +34,7 @@ docs/*
 !docs/management-api-v8.md
 !docs/websocket-tunnel.md
 !docs/websocket-tunnel_CN.md
+!docs/telemetry.md
 AGENTS.md
 CLAUDE.md
 GEMINI.md
@@ -51,6 +52,10 @@ AGENTS.override.md
 .agents
 .pi
 .agents/*
+!.agents/
+!.agents/skills/
+!.agents/skills/otel-dev-loop/
+!.agents/skills/otel-dev-loop/SKILL.md
 .opencode/*
 .idea/*
 .beads/*

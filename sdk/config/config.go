@@ -47,6 +47,13 @@ type PayloadReplacement = internalconfig.PayloadReplacement
 type PayloadModelRule = internalconfig.PayloadModelRule
 
 type ProxyConnectionPoolConfig = internalconfig.ProxyConnectionPoolConfig
+
+type TelemetryConfig = internalconfig.TelemetryConfig
+type TelemetryOTLPConfig = internalconfig.TelemetryOTLPConfig
+type TelemetrySignalConfig = internalconfig.TelemetrySignalConfig
+type TelemetryLogsConfig = internalconfig.TelemetryLogsConfig
+type TelemetryPayloadConfig = internalconfig.TelemetryPayloadConfig
+
 type GeminiKey = internalconfig.GeminiKey
 type CodexKey = internalconfig.CodexKey
 type XAIKey = internalconfig.XAIKey

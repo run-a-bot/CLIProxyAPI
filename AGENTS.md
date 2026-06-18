@@ -13,6 +13,7 @@ go run ./cmd/server # Run dev server
 go test ./... # Run all tests
 go test -v -run TestName ./path/to/pkg # Run single test
 go build -o test-output ./cmd/server && rm test-output # Verify compile (REQUIRED after changes)
+./test/scripts/integration/otel-e2e.sh # Run OTLP container E2E test (REQUIRED after each rebase and telemetry changes)
 ```
 - Common flags: `--config <path>`, `--tui`, `--standalone`, `--local-model`, `--no-browser`, `--oauth-callback-port <port>`
 
@@ -66,3 +67,9 @@ go build -o test-output ./cmd/server && rm test-output # Verify compile (REQUIRE
 - Avoid wall-clock `time.Sleep` in TTL, expiration, ordering, or cache-eviction unit tests due to platform timer granularity (e.g. Windows default timer resolution of ~15.6ms) and CI jitter under load; prefer controllable clocks (`nowFunc` / mock clock), explicit timestamp manipulation, or deterministic synchronization primitives.
 - Note: if modifying features that involve CLIProxyAPIHome, check if corresponding updates are needed in the CLIProxyAPIHome repository.
 - Endpoints under the `/v0/management` base URL are deprecated and no longer maintained. For any feature changes, do not modify endpoints under `/v0/management` unless necessary to fix compilation errors.
+
+## Fork Patches (patch.md)
+- All fork-specific commits and modifications maintained on top of upstream releases are documented in `patch.md`.
+- Every new feature or fix in this fork must have its own separate commit and a corresponding new section in `patch.md` detailing the background, modified/created files, and verification steps. Update `patch.md` alongside the code changes (before finishing or committing).
+- After each rebase onto upstream (e.g., `upstream/main` or newer release tags), keep `patch.md` updated and ensure all tests—including `./test/scripts/integration/otel-e2e.sh`—continue to pass.
+

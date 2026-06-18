@@ -13,6 +13,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/telemetry"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	sdkAuth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -86,6 +87,20 @@ func (s *Service) Run(ctx context.Context) error {
 	}
 
 	s.applyRetryConfig(cfg)
+
+	var telemetryCfg config.TelemetryConfig
+	if cfg != nil {
+		telemetryCfg = cfg.Telemetry
+	}
+	telemetryProvider, errTelemetry := telemetry.NewProvider(ctx, telemetryCfg)
+	if errTelemetry != nil {
+		return fmt.Errorf("cliproxy: failed to initialize telemetry: %w", errTelemetry)
+	}
+	s.telemetry = telemetryProvider
+	if telemetryProvider != nil {
+		s.serverOptions = append([]api.ServerOption{api.WithMiddleware(telemetryProvider.Middleware())}, s.serverOptions...)
+	}
+
 	s.configureCooldownStateStore(cfg)
 
 	s.registerPluginAuthParser()
@@ -403,6 +418,10 @@ func (s *Service) Shutdown(ctx context.Context) error {
 		}
 
 		usageDrained := s.stopAndDrainUsage(ctx)
+		if s.telemetry != nil {
+			s.telemetry.Shutdown(ctx)
+			s.telemetry = nil
+		}
 
 		if s.pluginHost != nil {
 			sdktranslator.SetPluginHooks(nil)

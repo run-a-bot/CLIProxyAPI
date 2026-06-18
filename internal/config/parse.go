@@ -44,7 +44,7 @@ type startupConfig struct {
 }
 
 func standbyConfig() *Config {
-	cfg := &Config{CredentialInFlight: DefaultCredentialInFlightConfig()}
+	cfg := &Config{CredentialInFlight: DefaultCredentialInFlightConfig(), Telemetry: DefaultTelemetryConfig()}
 	cfg.NormalizePluginsConfig()
 	cfg.NormalizeClaudeConfig()
 	return cfg
@@ -82,6 +82,7 @@ func validateStartupConfig(data []byte, optional bool) (*startupConfig, error) {
 	cfg.Discovery.Subtypes = []string{"_chat-completions", "_responses", "_messages", "_generate-content", "_interactions"}
 	cfg.RemoteManagement.PanelGitHubRepository = DefaultPanelGitHubRepository
 	cfg.CredentialInFlight = DefaultCredentialInFlightConfig()
+	cfg.Telemetry = DefaultTelemetryConfig()
 
 	if err == nil {
 		err = docs[0].Decode(&cfg)
@@ -95,6 +96,10 @@ func validateStartupConfig(data []byte, optional bool) (*startupConfig, error) {
 
 	if errValidate := validateTrustedProxies(cfg.TrustedProxies); errValidate != nil {
 		return nil, errValidate
+	}
+
+	if errNormalizeTelemetry := cfg.NormalizeTelemetryConfig(); errNormalizeTelemetry != nil {
+		return nil, errNormalizeTelemetry
 	}
 
 	cfg.CredentialConcurrency = cfg.CredentialConcurrency.WithDefaults()
