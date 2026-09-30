@@ -28,6 +28,7 @@ func (s *Server) registerManagementRoutes() {
 	mgmt := s.engine.Group("/v0/management")
 	mgmt.Use(s.managementAvailabilityMiddleware(), s.mgmt.Middleware())
 	{
+		mgmt.GET("/whoami", s.mgmt.Whoami)
 		mgmt.GET("/config", s.mgmt.GetConfig)
 		mgmt.GET("/config.yaml", s.mgmt.GetConfigYAML)
 		mgmt.PUT("/config.yaml", s.mgmt.PutConfigYAML)
@@ -339,5 +340,70 @@ func (s *Server) serveManagementControlPanel(c *gin.Context) {
 		}
 	}
 
+	if cfg.RemoteManagement.TrustedHeaderAuth.Enabled {
+		contents, errReadFile := os.ReadFile(filePath)
+		if errReadFile != nil {
+			log.WithError(errReadFile).Error("failed to read management control panel asset")
+			c.AbortWithStatus(http.StatusInternalServerError)
+			return
+		}
+		c.Data(http.StatusOK, "text/html; charset=utf-8", injectTrustedHeaderBootstrap(contents))
+		return
+	}
+
 	c.File(filePath)
+}
+
+func injectTrustedHeaderBootstrap(contents []byte) []byte {
+	const marker = "cliproxy-trusted-header-bootstrap"
+	if len(contents) == 0 || strings.Contains(string(contents), marker) {
+		return contents
+	}
+
+	const bootstrap = `    <script id="cliproxy-trusted-header-bootstrap">
+      (function () {
+        try {
+          var origin = window.location.origin;
+          var marker = "trusted-header";
+          var session = JSON.stringify({
+            state: {apiBase: origin, managementKey: marker, rememberPassword: true},
+            version: 0
+          });
+          // Management Center v1.27+ uses this storage format for saved sessions.
+          var encoder = new TextEncoder();
+          var bytes = encoder.encode(session);
+          var mask = encoder.encode("cli-proxy-api-webui::secure-storage|" + window.location.host);
+          var encoded = "";
+          for (var index = 0; index < bytes.length; index++) {
+            encoded += String.fromCharCode(bytes[index] ^ mask[index % mask.length]);
+          }
+          localStorage.setItem("cli-proxy-auth", "enc::v2::" + btoa(encoded));
+          localStorage.setItem("isLoggedIn", "true");
+          localStorage.setItem("apiBase", origin);
+          localStorage.setItem("managementKey", marker);
+        } catch (err) {
+          console.warn("Trusted-header management bootstrap failed", err);
+        }
+      })();
+    </script>
+`
+	const moduleScript = `<script type="module"`
+	if idx := strings.Index(string(contents), moduleScript); idx >= 0 {
+		out := make([]byte, 0, len(contents)+len(bootstrap))
+		out = append(out, contents[:idx]...)
+		out = append(out, bootstrap...)
+		out = append(out, contents[idx:]...)
+		return out
+	}
+
+	const headEnd = `</head>`
+	if idx := strings.Index(string(contents), headEnd); idx >= 0 {
+		out := make([]byte, 0, len(contents)+len(bootstrap))
+		out = append(out, contents[:idx]...)
+		out = append(out, bootstrap...)
+		out = append(out, contents[idx:]...)
+		return out
+	}
+
+	return contents
 }

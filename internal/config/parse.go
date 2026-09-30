@@ -98,6 +98,7 @@ func validateStartupConfig(data []byte, optional bool) (*startupConfig, error) {
 		return nil, errValidate
 	}
 
+	applyRemoteManagementEnv(&cfg)
 	if errNormalizeTelemetry := cfg.NormalizeTelemetryConfig(); errNormalizeTelemetry != nil {
 		return nil, errNormalizeTelemetry
 	}

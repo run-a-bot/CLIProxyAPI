@@ -4363,3 +4363,24 @@ func TestHomePiModelsOpenAIGrammarToolsDistinctFromBridgedApplyPatch(t *testing.
 		}
 	}
 }
+
+func TestInjectTrustedHeaderBootstrap(t *testing.T) {
+	contents := []byte(`<!doctype html><html><head><title>Management</title><script type="module" src="/assets/app.js"></script></head></html>`)
+
+	patched := string(injectTrustedHeaderBootstrap(contents))
+	if !strings.Contains(patched, `id="cliproxy-trusted-header-bootstrap"`) {
+		t.Fatalf("trusted-header bootstrap was not injected: %s", patched)
+	}
+	if !strings.Contains(patched, `var marker = "trusted-header"`) ||
+		!strings.Contains(patched, `localStorage.setItem("cli-proxy-auth", "enc::v2::" + btoa(encoded))`) {
+		t.Fatalf("bootstrap does not seed the trusted-header session: %s", patched)
+	}
+	if strings.Index(patched, `cliproxy-trusted-header-bootstrap`) > strings.Index(patched, `<script type="module"`) {
+		t.Fatalf("bootstrap must run before the management app module: %s", patched)
+	}
+
+	repatched := string(injectTrustedHeaderBootstrap([]byte(patched)))
+	if strings.Count(repatched, `cliproxy-trusted-header-bootstrap`) != 1 {
+		t.Fatalf("bootstrap injection is not idempotent: %s", repatched)
+	}
+}
