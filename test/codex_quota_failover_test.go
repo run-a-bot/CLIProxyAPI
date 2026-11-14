@@ -423,3 +423,117 @@ func TestCodexSubscriptionSharingUsageLimitCoolsAccountAcrossModels(t *testing.T
 		})
 	}
 }
+func TestCodexBootstrapBufferingQuotaFailover(t *testing.T) {
+	for _, transport := range []string{"sse", "websocket-error", "websocket-failed"} {
+		t.Run(transport, func(t *testing.T) {
+			const model = "gpt-5.4"
+			const created = `{"type":"response.created","response":{"id":"quota-failover-response"}}`
+			const quota = `{"type":"usage_limit_reached","message":"You've hit your usage limit.","resets_in_seconds":3600}`
+			const completed = `{"type":"response.completed","response":{"id":"quota-failover-success","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}`
+			attempts := make(chan string, 8)
+			upgrader := websocket.Upgrader{}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				account := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+				attempts <- account
+				terminal := completed
+				if account == "quota-high" {
+					terminal = `{"type":"error","status":429,"error":` + quota + `}`
+					if transport == "websocket-failed" || transport == "sse" {
+						terminal = `{"type":"response.failed","response":{"error":` + quota + `}}`
+					}
+				}
+				if transport == "sse" {
+					w.Header().Set("Content-Type", "text/event-stream")
+					if _, errWrite := fmt.Fprintf(w, "data: %s\n\ndata: %s\n\n", created, terminal); errWrite != nil {
+						t.Errorf("write SSE: %v", errWrite)
+					}
+					return
+				}
+				conn, errUpgrade := upgrader.Upgrade(w, r, nil)
+				if errUpgrade != nil {
+					t.Errorf("upgrade websocket: %v", errUpgrade)
+					return
+				}
+				defer func() {
+					if errClose := conn.Close(); errClose != nil {
+						t.Errorf("close websocket: %v", errClose)
+					}
+				}()
+				if _, _, errRead := conn.ReadMessage(); errRead != nil {
+					t.Errorf("read websocket request: %v", errRead)
+					return
+				}
+				for _, event := range []string{created, terminal} {
+					if errWrite := conn.WriteMessage(websocket.TextMessage, []byte(event)); errWrite != nil {
+						t.Errorf("write websocket event: %v", errWrite)
+						return
+					}
+				}
+			}))
+			defer server.Close()
+
+			manager := cliproxyauth.NewManager(nil, &cliproxyauth.FillFirstSelector{}, nil)
+			manager.SetRetryConfig(2, 30*time.Second, 0)
+			cfg, errParse := config.ParseConfigBytes([]byte("upstream:\n  codex:\n    stream-bootstrap-buffering: true\n    stream-bootstrap-timeout: 20s\n"))
+			if errParse != nil {
+				t.Fatalf("parse config: %v", errParse)
+			}
+			if transport == "sse" {
+				manager.RegisterExecutor(runtimeexecutor.NewCodexExecutor(cfg))
+			} else {
+				manager.RegisterExecutor(runtimeexecutor.NewCodexWebsocketsExecutor(cfg))
+			}
+			highID, lowID := "quota-buf-high-"+transport, "quota-buf-low-"+transport
+			for i, id := range []string{highID, lowID} {
+				key := "quota-high"
+				if i == 1 {
+					key = "quota-low"
+				}
+				registry.GetGlobalRegistry().RegisterClient(id, "codex", []*registry.ModelInfo{{ID: model}})
+				t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(id) })
+				if _, errRegister := manager.Register(context.Background(), &cliproxyauth.Auth{
+					ID: id, Provider: "codex", Status: cliproxyauth.StatusActive,
+					Attributes: map[string]string{"priority": fmt.Sprint(4 - i), "base_url": server.URL, "api_key": key},
+					Metadata:   map[string]any{"disable_cooling": false},
+				}); errRegister != nil {
+					t.Fatal(errRegister)
+				}
+			}
+
+			before := time.Now()
+			result, errStream := manager.ExecuteStream(context.Background(), []string{"codex"}, cliproxyexecutor.Request{
+				Model: model, Payload: []byte(fmt.Sprintf(`{"model":%q,"input":"hello"}`, model)),
+			}, cliproxyexecutor.Options{Stream: true, SourceFormat: sdktranslator.FromString("openai-response")})
+			if errStream != nil {
+				t.Fatalf("ExecuteStream() error = %v", errStream)
+			}
+			var payload []byte
+			for chunk := range result.Chunks {
+				if chunk.Err != nil {
+					t.Fatalf("unexpected stream chunk error after failover: %v", chunk.Err)
+				}
+				payload = append(payload, chunk.Payload...)
+			}
+			if !strings.Contains(string(payload), "response.completed") {
+				t.Fatalf("expected failover to second account with response.completed, got: %s", payload)
+			}
+			high, _ := manager.GetByID(highID)
+			if high.Quota.Reason != "credential_quota" || high.Quota.NextRecoverAt.Before(before.Add(time.Hour)) {
+				t.Errorf("first account missing credential_quota cooldown: %+v", high.Quota)
+			}
+			for _, want := range []string{"quota-high", "quota-low"} {
+				select {
+				case got := <-attempts:
+					if got != want {
+						t.Errorf("upstream account = %s, want %s", got, want)
+					}
+				default:
+					t.Fatalf("missing upstream attempt for %s", want)
+				}
+			}
+			if len(attempts) != 0 {
+				t.Errorf("unexpected extra upstream attempts: %d", len(attempts))
+			}
+		})
+	}
+}

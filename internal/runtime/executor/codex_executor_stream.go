@@ -369,7 +369,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 					helps.RecordAPIResponseError(ctx, e.cfg, streamErr)
 					reporter.PublishFailure(ctx, streamErr)
 					overloadFailover := isCodexOverloadBootstrapFailure(terminalBody)
-					accountQuotaFailover := isCodexAccountQuotaError(terminalBody)
+					accountQuotaFailover := isCodexAccountQuotaError(terminalBody) || isCodexUsageLimitError(terminalBody)
 					if overloadFailover || accountQuotaFailover {
 						timeSinceStart := nowCodexBootstrap().Sub(bootstrapStart)
 						timeoutReached := bootstrapTimeout > 0 && timeSinceStart >= bootstrapTimeout

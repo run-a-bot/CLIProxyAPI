@@ -256,3 +256,44 @@ Bundled production release asset of the management center web dashboard (version
 - `./web/management.html` exists and contains valid HTML for the management panel.
 - Container builds or deployments copying `./web/management.html` to `static/management.html` (or setting `MANAGEMENT_STATIC_PATH`) serve the bundled dashboard without fetching from GitHub.
 - `patch.md` documents all fork patches, their rationale, file changes, and verification procedures.
+
+### 4. Fail over Codex HTTP/SSE streams on in-stream usage_limit_reached during bootstrap buffering
+
+#### background
+
+When `upstream.codex.stream-bootstrap-buffering` is enabled, Codex upstream can accept an
+HTTP 200 `/v1/responses` SSE stream, emit handshake frames (`response.created`), and then
+immediately send an in-stream `usage_limit_reached` error (`response.failed` or `error`).
+While upstream already added bootstrap failover for `usage_limit_reached` on the Codex
+WebSocket path (`codex_websockets_stream.go`), the HTTP/SSE path (`codex_executor_stream.go`)
+only checked `isCodexOverloadBootstrapFailure`, which excludes `usage_limit_reached`. As a
+result, the SSE executor flushed the handshake frames and delivered the quota error in-stream
+with a `nil` error, preventing the conductor from failing over to a second configured Codex
+credential.
+
+#### files
+
+##### internal/runtime/executor/codex_executor_terminal.go (modify)
+
+Add `codexBootstrapFailoverErr(terminalBody, streamErr)` so `usage_limit_reached` triggers
+bootstrap failover while preserving its `429` status, `credentialScoped` flag, and
+`resets_at`/`resets_in_seconds` cooldown, while overload/capacity errors continue returning `503`.
+
+##### internal/runtime/executor/codex_executor_stream.go (modify)
+
+Use `codexBootstrapFailoverErr(terminalBody, streamErr)` in the SSE bootstrap buffering loop
+so in-stream `usage_limit_reached` errors arriving before output starts fail over to another
+credential when the bootstrap timeout has not been reached.
+
+##### test/codex_quota_failover_test.go (modify)
+
+Add `TestCodexBootstrapBufferingQuotaFailover` verifying transparent failover across two
+Codex accounts under `stream-bootstrap-buffering: true` and `fill-first` for `sse`,
+`websocket-error`, and `websocket-failed`.
+
+#### verify
+
+- `go test -v -run TestCodexBootstrapBufferingQuotaFailover ./test/...` passes.
+- `go test ./internal/runtime/executor/...` and `go test ./test/...` pass.
+- `go build -o test-output ./cmd/server && rm test-output` succeeds.
+- `./test/scripts/integration/otel-e2e.sh` passes.

@@ -413,7 +413,7 @@ type managementAuthConfig struct {
 	allowRemote   bool
 	secretHash    string
 	serverID      string
-	trustedHeader config.TrustedHeaderAuthConfig
+	trustedHeader config.TrustedHeaderAuth
 }
 
 func (h *Handler) managementAuthSnapshot() managementAuthConfig {
