@@ -167,3 +167,33 @@ func TestMiddlewareExcludesConfiguredPathPrefixes(t *testing.T) {
 		t.Fatalf("non-excluded path produced %d spans, want 1", got)
 	}
 }
+
+func TestTranscriptionSkipsPayloadCapture(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := tracetest.NewSpanRecorder()
+	provider := testProvider(recorder)
+	provider.cfg.PayloadCapture.Enabled = true
+	provider.cfg.PayloadCapture.MaxResponseBytes = 1024
+	router := gin.New()
+	router.Use(provider.Middleware())
+	const path = "/v1/audio/transcriptions"
+	router.POST(path, func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"text": "private transcript"})
+	})
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString("private audio"))
+	router.ServeHTTP(httptest.NewRecorder(), req)
+	spans := recorder.Ended()
+	if len(spans) != 1 {
+		t.Fatalf("ended spans = %d", len(spans))
+	}
+	for _, attr := range spans[0].Attributes() {
+		switch attr.Key {
+		case "gen_ai.prompt", "gen_ai.completion":
+			t.Errorf("transcription span captured %s", attr.Key)
+		case "gen_ai.operation.name":
+			if got := attr.Value.AsString(); got != "transcription" {
+				t.Errorf("operation = %q", got)
+			}
+		}
+	}
+}

@@ -5,6 +5,7 @@
 - name: run-a-bot-cliproxyapi
 - target: CLIProxyAPI Go fork
 - version: 1.0.0
+- upstream base: `bdfbde680`
 
 ## commits
 
@@ -30,9 +31,9 @@ environment variable overrides (`CLIPROXY_TELEMETRY_*`).
 
 Add the `Telemetry` field to the root `Config` struct.
 
-##### internal/config/config_load.go (modify)
+##### internal/config/parse.go (modify)
 
-Initialize `cfg.Telemetry` defaults and invoke `NormalizeTelemetryConfig` during configuration loading.
+Initialize `cfg.Telemetry` defaults and invoke `NormalizeTelemetryConfig` in the upstream startup parser.
 
 ##### internal/config/config_v8.go (modify)
 
@@ -273,17 +274,12 @@ credential.
 
 #### files
 
-##### internal/runtime/executor/codex_executor_terminal.go (modify)
-
-Add `codexBootstrapFailoverErr(terminalBody, streamErr)` so `usage_limit_reached` triggers
-bootstrap failover while preserving its `429` status, `credentialScoped` flag, and
-`resets_at`/`resets_in_seconds` cooldown, while overload/capacity errors continue returning `503`.
-
 ##### internal/runtime/executor/codex_executor_stream.go (modify)
 
-Use `codexBootstrapFailoverErr(terminalBody, streamErr)` in the SSE bootstrap buffering loop
-so in-stream `usage_limit_reached` errors arriving before output starts fail over to another
-credential when the bootstrap timeout has not been reached.
+After rebasing onto upstream `4bcc50d0`, extend upstream's account-quota
+bootstrap failover branch to include `usage_limit_reached`. This preserves
+the classified status and cooldown and retains upstream's existing handling
+of subscription-sharing limits and capacity errors.
 
 ##### test/codex_quota_failover_test.go (modify)
 
@@ -297,3 +293,44 @@ Codex accounts under `stream-bootstrap-buffering: true` and `fill-first` for `ss
 - `go test ./internal/runtime/executor/...` and `go test ./test/...` pass.
 - `go build -o test-output ./cmd/server && rm test-output` succeeds.
 - `./test/scripts/integration/otel-e2e.sh` passes.
+
+### 5. Proxy BB voice transcription through Codex OAuth
+
+#### Background
+
+The BB Codex plugin uses multipart uploads with `model=gpt-transcribe` and an
+optional vocabulary hint in `prompt`. Subsproxy can serve these requests using its
+local Codex OAuth pool and return a JSON transcript. The client authenticates
+with its subsproxy API key.
+
+#### Files
+
+- `internal/api/server_routes.go`, `internal/api/server_transcription.go`, and
+  `internal/api/server_transcription_test.go` register and test
+  `POST /v1/audio/transcriptions`. The route accepts an audio file up to 20 MiB
+  in a request up to 21 MiB.
+- `sdk/cliproxy/auth/conductor_transcription.go` and
+  `sdk/cliproxy/executor/transcription.go` select local OAuth credentials
+  through the existing scheduler. An unauthorized response can trigger token
+  refresh. Credential errors can trigger failover with normal cooldown feedback.
+- `internal/runtime/executor/codex_transcription.go` sends the multipart form
+  to ChatGPT using Codex OAuth headers and the selected credential's transport.
+  Payload rules apply to the form fields before multipart encoding.
+- `internal/auth/codex/jwt_parser.go` exposes the FedRAMP claim for the upstream header.
+- `internal/api/middleware/request_logging.go`, `internal/telemetry/middleware.go`,
+  and `internal/telemetry/middleware_test.go` exclude voice uploads from payload
+  logging while retaining transcription spans and usage metrics.
+
+#### Verification
+
+- `go test ./internal/api ./internal/telemetry -run 'Test(CodexTranscription|Transcription)'`
+  exercises multipart forwarding, client auth, upload limits, payload rules,
+  OAuth refresh, failover, cooldown, and telemetry redaction.
+- `go test ./...`
+- `go build -o test-output ./cmd/server && rm test-output`
+- `./test/scripts/integration/otel-e2e.sh`
+- Build and load the Copilot plugin at the revision pinned in the subsproxy Containerfile.
+- For a live check, upload a short recording to the proxy with `model=gpt-transcribe`
+  and a test Codex OAuth credential loaded in the server. In Runabot, the add-on
+  URL already ends in `/v1`. The BB plugin should append `/audio/transcriptions`
+  and read the matching API key. Verify from a primary host without local Codex credentials.

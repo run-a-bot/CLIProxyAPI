@@ -40,13 +40,19 @@ func (p *Provider) Middleware() gin.HandlerFunc {
 			return
 		}
 		ctx := otel.GetTextMapPropagator().Extract(c.Request.Context(), propagation.HeaderCarrier(c.Request.Header))
-		prompt, model := p.capturePrompt(c.Request)
 		operation := operationFromPath(c.Request.URL.Path)
+		var prompt, model string
+		capturePayload := p.cfg.PayloadCapture.Enabled && operation != "transcription"
+		if operation == "transcription" {
+			model = "gpt-transcribe"
+		} else {
+			prompt, model = p.capturePrompt(c.Request)
+		}
 		ctx, span := p.tracer.Start(ctx, c.Request.Method+" "+c.FullPath(), trace.WithSpanKind(trace.SpanKindServer))
 		state := &requestState{span: span, prompt: prompt}
 		ctx = context.WithValue(ctx, requestStateKey{}, state)
 		c.Request = c.Request.WithContext(ctx)
-		if p.cfg.PayloadCapture.Enabled {
+		if capturePayload {
 			c.Writer = &captureWriter{ResponseWriter: c.Writer, state: state, limit: p.cfg.PayloadCapture.MaxResponseBytes}
 		}
 		span.SetAttributes(
@@ -59,7 +65,7 @@ func (p *Provider) Middleware() gin.HandlerFunc {
 			attribute.String("gen_ai.request.model", model),
 		)
 		c.Next()
-		state.finish(c.Writer.Status(), p.cfg.PayloadCapture.Enabled)
+		state.finish(c.Writer.Status(), capturePayload)
 	}
 }
 
@@ -149,6 +155,8 @@ func operationFromPath(path string) string {
 		return "chat"
 	case strings.Contains(path, "/responses"):
 		return "responses"
+	case path == "/v1/audio/transcriptions":
+		return "transcription"
 	case strings.Contains(path, "/embeddings"):
 		return "embeddings"
 	case strings.Contains(path, "/images"):
