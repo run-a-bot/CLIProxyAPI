@@ -68,8 +68,9 @@ go build -o test-output ./cmd/server && rm test-output # Verify compile (REQUIRE
 - Note: if modifying features that involve CLIProxyAPIHome, check if corresponding updates are needed in the CLIProxyAPIHome repository.
 - Endpoints under the `/v0/management` base URL are deprecated and no longer maintained. For any feature changes, do not modify endpoints under `/v0/management` unless necessary to fix compilation errors.
 
-## Fork Patches (patch.md)
-- All fork-specific commits and modifications maintained on top of upstream releases are documented in `patch.md`.
-- Every new feature or fix in this fork must have its own separate commit and a corresponding new section in `patch.md` detailing the background, modified/created files, and verification steps. Update `patch.md` alongside the code changes (before finishing or committing).
-- After each rebase onto upstream (e.g., `upstream/main` or newer release tags), keep `patch.md` updated and ensure all tests—including `./test/scripts/integration/otel-e2e.sh`—continue to pass.
+## Fork maintenance
 
+- Maintain the fork on local `main` and publish to `origin/main` when requested. Use the [fork-rebase skill](.agents/skills/fork-rebase/SKILL.md) when rebasing onto upstream.
+- Give each new fork feature or independent upstream fix its own commit and section in [patch.md](patch.md). Record the background, affected files, and verification.
+- Squash fixes and follow-up changes to an existing fork feature into the commit that introduced it. Update that feature's section in `patch.md`.
+- After each upstream rebase, update the recorded base in `patch.md`, check the bundled management UI against the latest release, and run the Go tests, server build, and OTLP end-to-end checks.

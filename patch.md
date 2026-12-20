@@ -5,9 +5,13 @@
 - name: run-a-bot-cliproxyapi
 - target: CLIProxyAPI Go fork
 - version: 1.0.0
-- upstream base: `bdfbde680`
+- upstream base: `41c5a700726273757b3b754fea054f6ebc31e68d`
 
 ## commits
+
+Use the [fork-rebase skill](.agents/skills/fork-rebase/SKILL.md) when updating the
+upstream base. Fold follow-up fixes into their existing fork commits and update
+the corresponding sections below.
 
 ### 1. Add OTLP telemetry support
 
